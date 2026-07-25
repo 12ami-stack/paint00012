@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>ロボティクス・プロッター・コア</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background-color: #05080c;
+            font-family: 'Courier New', Courier, monospace;
+            color: #00ffaa;
+        }
+        /* ロボット用スキャンライングリッド */
+        #bg-grid {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            background-image: 
+                linear-gradient(rgba(0, 255, 170, 0.03) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(0, 255, 170, 0.03) 1px, transparent 1px);
+            background-size: 40px 40px;
+            z-index: 1;
+            pointer-events: none;
+        }
+        #terminal-info {
+            position: absolute;
+            bottom: 15px;
+            left: 15px;
+            font-size: 11px;
+            letter-spacing: 1px;
+            z-index: 10;
+            pointer-events: none;
+            line-height: 1.5;
+        }
+        #top-bar {
+            position: absolute;
+            top: 15px;
+            left: 50%;
+            transform: translateX(-50%);
+            display: flex;
+            align-items: stretch;
+            gap: 10px;
+            z-index: 10;
+        }
+        #controls {
+            display: flex;
+            background: #05080c;
+            border: 1px solid #00ffaa;
+        }
+        #scale-controls {
+            display: flex;
+            align-items: stretch;
+            background: #05080c;
+            border: 1px solid #00ffaa;
+        }
+        button {
+            background: #05080c;
+            border: none;
+            border-right: 1px solid rgba(0, 255, 170, 0.3);
+            color: #00ffaa;
+            padding: 10px 20px;
+            font-size: 11px;
+            font-family: 'Courier New', Courier, monospace;
+            font-weight: bold;
+            cursor: pointer;
+            letter-spacing: 1px;
+        }
+        button:hover {
+            background: rgba(0, 255, 170, 0.1);
+        }
+        button.active {
+            background: #00ffaa;
+            color: #05080c;
+        }
+        button#clear {
+            border-right: none;
+            color: #ff4444;
+        }
+        button#clear:hover {
+            background: rgba(255, 68, 68, 0.1);
+        }
+        #scale-display {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 10px 16px;
+            font-size: 11px;
+            font-weight: bold;
+            letter-spacing: 1px;
+            border-right: 1px solid rgba(0, 255, 170, 0.3);
+            min-width: 60px;
+        }
+        #scale-controls button:last-child {
+            border-right: none;
+        }
+        canvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+            position: absolute;
+            top: 0;
+            left: 0;
+            z-index: 2;
+            cursor: crosshair;
+        }
+        #kb-cursor {
+            position: absolute;
+            width: 12px;
+            height: 12px;
+            border: 1.5px solid #00ffaa;
+            border-radius: 50%;
+            transform: translate(-50%, -50%);
+            pointer-events: none;
+            z-index: 5;
+            display: none;
+            box-shadow: 0 0 6px rgba(0, 255, 170, 0.8);
+        }
+    </style>
+</head>
+<body>
+
+    <div id="bg-grid"></div>
+
+    <div id="terminal-info">
+        SYSTEM: ROBOT_PLOTTER_v4.0<br>
+        STATUS: OPERATIONAL<br>
+        INPUT_LIMIT: GEOMETRIC_ONLY<br>
+        ---------------------------<br>
+        ARROWS &nbsp;: DRAW VECTOR<br>
+        1 / 2 / 3&nbsp;: SELECT SHAPE<br>
+        SCALE BTN&nbsp;: RESIZE SHAPE<br>
+        SPACE &nbsp;&nbsp;&nbsp;: DISTORT DIRECTION<br>
+        ENTER &nbsp;&nbsp;&nbsp;&nbsp;: RESET DIRECTION
+    </div>
+
+    <div id="top-bar">
+        <div id="controls">
+            <button id="btn-circle" class="active" onclick="setModule('CIRCLE')">[1: CIRCLE]</button>
+            <button id="btn-square" onclick="setModule('SQUARE')">[2: SQUARE]</button>
+            <button id="btn-triangle" onclick="setModule('TRIANGLE')">[3: TRIANGLE]</button>
+            <button id="clear" onclick="clearCanvas()">SYS_RESET</button>
+        </div>
+
+        <div id="scale-controls">
+            <button id="scale-down" onclick="adjustScale(-0.25)">SCALE −</button>
+            <div id="scale-display">x1.00</div>
+            <button id="scale-up" onclick="adjustScale(0.25)">SCALE ＋</button>
+        </div>
+    </div>
+
+    <canvas id="paintCanvas"></canvas>
+    <div id="kb-cursor"></div>
+
+    <script>
+        const canvas = document.getElementById('paintCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        let isDrawing = false;
+        let currentModule = 'CIRCLE';
+        
+        // 描き始め（ドラッグ開始時）の基準座標
+        let startX = 0;
+        let startY = 0;
+
+        function resizeCanvas() {
+            const tempCanvas = document.createElement('canvas');
+            tempCanvas.width = canvas.width;
+            tempCanvas.height = canvas.height;
+            const tempCtx = tempCanvas.getContext('2d');
+            if (canvas.width > 0 && canvas.height > 0) {
+                tempCtx.drawImage(canvas, 0, 0);
+            }
+
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(tempCanvas, 0, 0);
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        function setModule(moduleType) {
+            currentModule = moduleType;
+            document.querySelectorAll('#controls button:not(#clear)').forEach(btn => btn.classList.remove('active'));
+            if(moduleType === 'CIRCLE') document.getElementById('btn-circle').classList.add('active');
+            if(moduleType === 'SQUARE') document.getElementById('btn-square').classList.add('active');
+            if(moduleType === 'TRIANGLE') document.getElementById('btn-triangle').classList.add('active');
+        }
+
+        function clearCanvas() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+        }
+
+        // --- 拡大率（ボタンで直接指定。スペースキーの機能ではない） ---
+        let shapeScale = 1;
+        const SCALE_MIN = 0.25;
+        const SCALE_MAX = 4;
+
+        function adjustScale(delta) {
+            shapeScale = Math.round(Math.max(SCALE_MIN, Math.min(SCALE_MAX, shapeScale + delta)) * 100) / 100;
+            document.getElementById('scale-display').textContent = 'x' + shapeScale.toFixed(2);
+        }
+
+        // 工業・ロボット仕様の厳密な図形レンダリング
+        function renderRobotVector(currentX, currentY) {
+            // ドラッグ開始地点（数ミリ前）からの距離を算出
+            const dx = currentX - startX;
+            const dy = currentY - startY;
+            const radius = Math.sqrt(dx * dx + dy * dy);
+
+            // 描き始めの数ミリの移動距離が小さすぎる場合は処理をパス
+            if (radius < 5) {
+                return;
+            }
+
+            ctx.save();
+            // 拡大率をかけてもライン自体が太くなって見えないよう、線幅は逆比例させ一定に保つ
+            ctx.lineWidth = 1.5 / shapeScale;
+            ctx.strokeStyle = '#00ffaa';
+            ctx.lineJoin = 'miter';
+            ctx.lineCap = 'square';
+
+            // 基準点を原点に移し、拡大率ボタンで指定された倍率を座標系に適用
+            ctx.translate(startX, startY);
+            ctx.scale(shapeScale, shapeScale);
+
+            if (currentModule === 'CIRCLE') {
+                // 1. 【円の属性】縦横の移動量に応じて楕円に変化する（正円は縦横が揃った時のみ）
+                ctx.beginPath();
+                const rx = Math.max(Math.abs(dx), 2);
+                const ry = Math.max(Math.abs(dy), 2);
+                ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+                
+                // ガイドクロス（十字）の自動描画
+                ctx.moveTo(-5, 0); ctx.lineTo(5, 0);
+                ctx.moveTo(0, -5); ctx.lineTo(0, 5);
+                ctx.stroke();
+
+            } else if (currentModule === 'SQUARE') {
+                // 2. 【四角の属性】人間のブレた斜め線を完全に拒絶し、90度の箱型ラインにのみロックする
+                ctx.beginPath();
+                ctx.rect(0, 0, dx, dy);
+                ctx.stroke();
+
+            } else if (currentModule === 'TRIANGLE') {
+                // 3. 【三角の属性】ドラッグの方向に対して、正確な60度トラスを持つ正三角形を生成
+                ctx.beginPath();
+                
+                // 正三角形の3つの頂点を幾何学計算（原点基準）
+                const x1 = 0;
+                const y1 = 0;
+                const x2 = dx;
+                const y2 = dy;
+                
+                // 3つ目の頂点を正三角形（60度回転）になるよう算出
+                const x3 = x1 + (x2 - x1) * Math.cos(Math.PI / 3) - (y2 - y1) * Math.sin(Math.PI / 3);
+                const y3 = y1 + (x2 - x1) * Math.sin(Math.PI / 3) + (y2 - y1) * Math.cos(Math.PI / 3);
+                
+                ctx.moveTo(x1, y1);
+                ctx.lineTo(x2, y2);
+                ctx.lineTo(x3, y3);
+                ctx.closePath();
+                ctx.stroke();
+            }
+
+            ctx.restore();
+        }
+
+        // --- 入力判定制御 ---
+        function startDrawing(x, y) {
+            isDrawing = true;
+            startX = x;
+            startY = y;
+        }
+
+        function moveDrawing(x, y) {
+            if (!isDrawing) return;
+            
+            // ドラッグ中の「現在のポインタ位置」に合わせて、属性ロックされた図形をカチカチと生成
+            renderRobotVector(x, y);
+            
+            // ロボットプロッターとして連続性を出すため、一定間隔で次の基準点をシフトする
+            const dist = Math.sqrt((x - startX)**2 + (y - startY)**2);
+            if (dist > 60) {
+                startX = x;
+                startY = y;
+            }
+        }
+
+        function stopDrawing() {
+            isDrawing = false;
+        }
+
+        // マウス
+        canvas.addEventListener('mousedown', (e) => startDrawing(e.clientX, e.clientY));
+        canvas.addEventListener('mousemove', (e) => moveDrawing(e.clientX, e.clientY));
+        window.addEventListener('mouseup', stopDrawing);
+
+        // タッチ
+        canvas.addEventListener('touchstart', (e) => {
+            const t = e.touches;
+            startDrawing(t.clientX, t.clientY);
+            e.preventDefault();
+        }, { passive: false });
+
+        canvas.addEventListener('touchmove', (e) => {
+            const t = e.touches;
+            moveDrawing(t.clientX, t.clientY);
+            e.preventDefault();
+        }, { passive: false });
+
+        window.addEventListener('touchend', stopDrawing);
+
+        // --- キーボード操作 ---
+        const kbCursor = document.getElementById('kb-cursor');
+        const KEY_SPEED = 6;             // 矢印キー1ステップあたりの移動量(px)
+        const DIRECTION_WOBBLE_STEP = 0.16; // スペースキー1回あたりの方向ズレ量（ラジアン、最大振れ幅）
+
+        const pressedKeys = new Set(); // 現在押されている矢印キー
+        let kx = 0, ky = 0;
+        let kbActive = false;   // 矢印キーによる描画中かどうか
+        let kbLoopId = null;
+
+        // スペースキーで蓄積される「移動方向のズレ」。0の間は矢印キーは真っ直ぐ描画する
+        let directionSkewAngle = 0;
+
+        function showKbCursor() {
+            kbCursor.style.left = kx + 'px';
+            kbCursor.style.top = ky + 'px';
+            kbCursor.style.display = 'block';
+        }
+
+        function initKbPosition() {
+            kx = canvas.width / 2;
+            ky = canvas.height / 2;
+        }
+        initKbPosition();
+        window.addEventListener('resize', initKbPosition);
+
+        const ARROW_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
+
+        // 押されている矢印キーから移動ベクトルを作り、スペースキーで蓄積した角度ズレを加えて
+        // ポインタ座標を1ステップ分移動する（画面外はクランプ）
+        function updateKbPosition() {
+            let vx = 0, vy = 0;
+            if (pressedKeys.has('ArrowUp'))    vy -= 1;
+            if (pressedKeys.has('ArrowDown'))  vy += 1;
+            if (pressedKeys.has('ArrowLeft'))  vx -= 1;
+            if (pressedKeys.has('ArrowRight')) vx += 1;
+
+            if (vx === 0 && vy === 0) return;
+
+            // 斜め押し時の移動速度が速くなりすぎないよう正規化
+            const len = Math.sqrt(vx * vx + vy * vy);
+            vx /= len;
+            vy /= len;
+
+            // スペースキーで蓄積された角度ぶんだけ移動方向を回転させる
+            const cosA = Math.cos(directionSkewAngle);
+            const sinA = Math.sin(directionSkewAngle);
+            const rvx = vx * cosA - vy * sinA;
+            const rvy = vx * sinA + vy * cosA;
+
+            kx += rvx * KEY_SPEED;
+            ky += rvy * KEY_SPEED;
+
+            kx = Math.max(0, Math.min(canvas.width, kx));
+            ky = Math.max(0, Math.min(canvas.height, ky));
+        }
+
+        function kbLoop() {
+            if (pressedKeys.size > 0) {
+                updateKbPosition();
+                moveDrawing(kx, ky);
+                showKbCursor();
+                kbLoopId = requestAnimationFrame(kbLoop);
+            } else {
+                kbLoopId = null;
+            }
+        }
+
+        // スペースキー：押すたびに矢印キーの移動方向を微量にランダムへずらす
+        function applyDirectionWobble() {
+            const jitter = (Math.random() * 2 - 1) * DIRECTION_WOBBLE_STEP;
+            directionSkewAngle += jitter;
+        }
+
+        // エンターキー：スペースキーで蓄積した方向ズレのみをリセット（矢印キーが再び真っ直ぐ描画する）
+        function resetDirectionSkew() {
+            directionSkewAngle = 0;
+        }
+
+        window.addEventListener('keydown', (e) => {
+            // Enter：方向ズレのリセット
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                if (!e.repeat) resetDirectionSkew();
+                return;
+            }
+
+            // 1 / 2 / 3：図形選択
+            if (e.key === '1') { e.preventDefault(); setModule('CIRCLE');   return; }
+            if (e.key === '2') { e.preventDefault(); setModule('SQUARE');   return; }
+            if (e.key === '3') { e.preventDefault(); setModule('TRIANGLE'); return; }
+
+            // スペース：押すたびに矢印キーの方向を微量にゆがませる
+            if (e.code === 'Space' || e.key === ' ') {
+                e.preventDefault();
+                if (!e.repeat) applyDirectionWobble();
+                return;
+            }
+
+            // 矢印キー：描画ポインタの移動
+            if (!ARROW_KEYS.includes(e.key)) return;
+            e.preventDefault();
+
+            const isNewPress = !pressedKeys.has(e.key);
+            pressedKeys.add(e.key);
+
+            if (!kbActive) {
+                kbActive = true;
+                startDrawing(kx, ky);
+                showKbCursor();
+            }
+
+            // ちょい押し（単発入力）でも即座に1ステップ分の変形を反映
+            if (isNewPress) {
+                updateKbPosition();
+                moveDrawing(kx, ky);
+                showKbCursor();
+            }
+
+            // 長押しの間はループで連続的に変形させ続ける（マウスドラッグ相当）
+            if (kbLoopId === null) {
+                kbLoopId = requestAnimationFrame(kbLoop);
+            }
+        });
+
+        window.addEventListener('keyup', (e) => {
+            if (e.code === 'Space' || e.key === ' ') {
+                e.preventDefault();
+                return;
+            }
+
+            if (!ARROW_KEYS.includes(e.key)) return;
+            pressedKeys.delete(e.key);
+
+            if (pressedKeys.size === 0 && kbActive) {
+                kbActive = false;
+                stopDrawing();
+                kbCursor.style.display = 'none';
+                if (kbLoopId !== null) {
+                    cancelAnimationFrame(kbLoopId);
+                    kbLoopId = null;
+                }
+            }
+        });
+
+    </script>
+</body>
+</html>
